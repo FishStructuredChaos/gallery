@@ -11,8 +11,8 @@ foreach ($folder in $folders) {
     }
     if ($files.Count -eq 0) { continue }
     $sorted = $files | Sort-Object @{ Expression = { [System.IO.Path]::GetFileNameWithoutExtension($_.Name) } }, @{ Expression = { $extPriority[[System.IO.Path]::GetExtension($_.Name).ToLower()] } }
-    $fileList = $sorted | ForEach-Object { $_.Name }
-    $sizes = $sorted | ForEach-Object { $_.Length }
+    $fileList = @($sorted | ForEach-Object { $_.Name })
+    $sizes = @($sorted | ForEach-Object { $_.Length })
     $result.folders += @{
         name = $folder.Name
         path = $folder.Name

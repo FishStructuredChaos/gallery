@@ -23,7 +23,7 @@ items.forEach(item => {
         const baseB = path.parse(b).name;
         if (baseA < baseB) return -1;
         if (baseA > baseB) return 1;
-        return (extPriority[path.extname(a).toLowerCase()] || 99) - (extPriority[path.extname(b).toLowerCase()] || 99);
+        return (extPriority[path.extname(a).toLowerCase()] ?? 99) - (extPriority[path.extname(b).toLowerCase()] ?? 99);
     });
 
     if (imageFiles.length === 0) return;

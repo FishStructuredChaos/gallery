@@ -6,7 +6,7 @@ $thumbRoot = Join-Path $scriptDir '_thumbs'
 $cachePath = Join-Path $scriptDir '_compressed-images.json'
 
 $magickCmd = $null
-foreach ($cmd in @('magick', 'magick.exe', 'convert')) {
+foreach ($cmd in @('magick', 'magick.exe')) {
     $path = Get-Command $cmd -ErrorAction SilentlyContinue
     if ($path) { $magickCmd = $cmd; break }
 }
@@ -124,7 +124,8 @@ if ($hasMagick) {
         $batchSize = 200
         for ($s = 0; $s -lt $count; $s += $batchSize) {
             $e = [math]::Min($s + $batchSize - 1, $count - 1)
-            & $magickCmd mogrify -path $tempDir @mogrifyArgs $($fileList[$s..$e].FullName) 2>$null
+            & $magickCmd mogrify -path $tempDir @mogrifyArgs $($fileList[$s..$e].FullName)
+            if ($LASTEXITCODE -ne 0) { Write-Warning "mogrify failed for a batch (exit $LASTEXITCODE)" }
         }
 
         $groupProcessed = 0; $groupSkipped = 0; $groupSaved = 0; $groupRenamed = 0
@@ -133,7 +134,7 @@ if ($hasMagick) {
             $outputName = if ($ext -eq '.jpeg') { [System.IO.Path]::ChangeExtension($f.Name, '.jpg') } else { $f.Name }
             $tempFile = Join-Path $tempDir $outputName
 
-            if (-not (Test-Path $tempFile)) { $groupSkipped++; continue }
+            if (-not (Test-Path $tempFile)) { $failed++; continue }
 
             $origSize = $f.Length; $newSize = (Get-Item $tempFile).Length
             Write-Host "`r    [$($idx+1)/$count] $($f.Name)$(' ' * 80)" -NoNewline
@@ -141,16 +142,20 @@ if ($hasMagick) {
             if ($ext -eq '.jpeg') {
                 $newPath = Join-Path $f.DirectoryName ([System.IO.Path]::ChangeExtension($f.Name, '.jpg'))
                 if (Test-Path -LiteralPath $newPath) {
-                    Remove-Item -LiteralPath $f.FullName -Force
-                    $groupRenamed++
+                    # An x.jpg already exists; keep both x.jpg and x.jpeg, don't delete anything.
                 } else {
-                    Copy-Item -LiteralPath $tempFile -Destination $f.DirectoryName -Force
-                    Remove-Item -LiteralPath $f.FullName -Force
-                    $groupSaved += [math]::Max(0, $origSize - $newSize); $groupProcessed++; $groupRenamed++
-                    if (Test-Path -LiteralPath $newPath) { $cache[(Get-FileHash -LiteralPath $newPath -Algorithm MD5).Hash] = $true }
+                    # Copy first; only delete the original once the new file is confirmed in place.
+                    Copy-Item -LiteralPath $tempFile -Destination $newPath -Force -ErrorAction Stop
+                    if (Test-Path -LiteralPath $newPath) {
+                        Remove-Item -LiteralPath $f.FullName -Force
+                        $groupSaved += [math]::Max(0, $origSize - $newSize); $groupProcessed++; $groupRenamed++
+                        $cache[(Get-FileHash -LiteralPath $newPath -Algorithm MD5).Hash] = $true
+                    } else {
+                        $failed++
+                    }
                 }
             } elseif ($newSize -lt $origSize -and $newSize -gt 0) {
-                Copy-Item $tempFile $f.FullName -Force
+                Copy-Item $tempFile $f.FullName -Force -ErrorAction Stop
                 $groupSaved += $origSize - $newSize; $groupProcessed++
                 $cache[(Get-FileHash -LiteralPath $f.FullName -Algorithm MD5).Hash] = $true
             } else {
@@ -209,16 +214,24 @@ if (-not $hasMagick -and $hasDotNet) {
                     $saved = $origSize - $newSize
                     $pct = [math]::Round(($saved / $origSize) * 100, 1)
                     $origKb = [math]::Round($origSize/1KB, 1); $newKb = [math]::Round($newSize/1KB, 1)
-                    Copy-Item $tempFile $f.FullName -Force
-                    $bytesSaved += $saved; $processed++
 
                     if ($ext -eq '.jpeg') {
                         $jpgPath = [System.IO.Path]::ChangeExtension($f.FullName, '.jpg')
-                        if (Test-Path $jpgPath) { Remove-Item $jpgPath -Force }
-                        Rename-Item $f.FullName -NewName ([System.IO.Path]::GetFileName($jpgPath)) -Force
-                        $renamedJpeg++
-                        Write-Host "($origKb KB -> $newKb KB, -$pct%) .jpeg -> .jpg" -ForegroundColor Magenta
+                        if (Test-Path $jpgPath) {
+                            # An x.jpg already exists; keep both, don't remove x.jpg or x.jpeg.
+                            Write-Host "($origKb KB) existing x.jpg kept; x.jpeg left" -ForegroundColor DarkGray
+                        } else {
+                            # Copy first; only delete the original once the new file is confirmed in place.
+                            Copy-Item $tempFile $jpgPath -Force -ErrorAction Stop
+                            if (Test-Path $jpgPath) {
+                                Remove-Item $f.FullName -Force
+                                $bytesSaved += $saved; $processed++; $renamedJpeg++
+                                Write-Host "($origKb KB -> $newKb KB, -$pct%) .jpeg -> .jpg" -ForegroundColor Magenta
+                            }
+                        }
                     } else {
+                        Copy-Item $tempFile $f.FullName -Force -ErrorAction Stop
+                        $bytesSaved += $saved; $processed++
                         if ($pct -ge 40) { $c = 'Green' } elseif ($pct -ge 20) { $c = 'Cyan' } else { $c = 'Gray' }
                         Write-Host "($origKb KB -> $newKb KB, -$pct%)" -ForegroundColor $c
                     }
@@ -289,7 +302,8 @@ if ($hasMagick -and -not $DryRun) {
             $batchSize = 200
             for ($s = 0; $s -lt $missing.Count; $s += $batchSize) {
                 $e = [math]::Min($s + $batchSize - 1, $missing.Count - 1)
-                & $magickCmd mogrify -path $thumbDir -resize 400x400 -quality 80 -strip -format webp $($missing[$s..$e].FullName) 2>$null
+                & $magickCmd mogrify -path $thumbDir -resize 400x400 -quality 80 -strip -format webp $($missing[$s..$e].FullName)
+                if ($LASTEXITCODE -ne 0) { Write-Warning "thumbnail mogrify failed for a batch (exit $LASTEXITCODE)" }
             }
             $thumbCount += $missing.Count
         }
@@ -304,7 +318,8 @@ if ($hasMagick -and -not $DryRun) {
                 if ($outItem.LastWriteTimeUtc -ge $g.LastWriteTimeUtc) { $thumbSkipped++; continue }
                 Remove-Item -LiteralPath $out -Force
             }
-            & $magickCmd convert "$($g.FullName)[0]" -resize 400x400 -quality 80 -strip $out 2>$null
+            & $magickCmd convert "$($g.FullName)[0]" -resize 400x400 -quality 80 -strip $out
+            if ($LASTEXITCODE -ne 0) { Write-Warning "gif thumbnail failed (exit $LASTEXITCODE)" }
             $thumbCount++
         }
     }
